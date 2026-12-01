@@ -1,17 +1,21 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Check, User, Lock, Eye, EyeOff, Mail, AlertCircle } from "lucide-react";
+import { Check, User, Lock, Eye, EyeOff, Mail } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
-import { changePassword, updateProfileEmail } from "@/services/authService";
+import { changePassword, updateProfileEmail, updateProfileName } from "@/services/authService";
 import PasswordStrengthIndicator, { isPasswordStrong } from "@/components/ui/PasswordStrengthIndicator";
 
 export default function ProfilPage() {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
+
+  // Name state
+  const [nama, setNama] = useState("");
+  const [isUpdatingName, setIsUpdatingName] = useState(false);
 
   // Email state
   const [email, setEmail] = useState("");
@@ -32,6 +36,7 @@ export default function ProfilPage() {
       try {
         const parsed = JSON.parse(storedUser);
         setUser(parsed);
+        setNama(parsed.nama || "");
         setEmail(parsed.email || "");
       } catch (e) {
         console.error("Invalid user JSON", e);
@@ -56,6 +61,31 @@ export default function ProfilPage() {
     }
   };
 
+  // Simpan perubahan Nama (untuk semua role, termasuk Petugas & Pelapor)
+  const handleNameSave = async (e) => {
+    e.preventDefault();
+    if (!nama.trim()) {
+      toast.error("Nama lengkap tidak boleh kosong");
+      return;
+    }
+
+    setIsUpdatingName(true);
+    try {
+      const res = await updateProfileName({ nama: nama.trim() });
+      toast.success(res?.message || "Nama profil berhasil diperbarui!");
+      if (res?.data) {
+        const updatedUser = { ...user, nama: res.data.nama };
+        setUser(updatedUser);
+        localStorage.setItem("user", JSON.stringify(updatedUser));
+      }
+    } catch (error) {
+      toast.error(error.response?.data?.message || "Gagal memperbarui nama profil");
+    } finally {
+      setIsUpdatingName(false);
+    }
+  };
+
+  // Simpan email pemulihan (Hanya Admin yang diizinkan)
   const handleEmailSave = async (e) => {
     e.preventDefault();
     if (!email.trim()) {
@@ -79,9 +109,11 @@ export default function ProfilPage() {
     }
   };
 
+  const needsInitialPassword = user?.has_password === false;
+
   const handlePasswordChange = async (e) => {
     e.preventDefault();
-    if (!oldPassword || !newPassword || !confirmPassword) {
+    if ((!needsInitialPassword && !oldPassword) || !newPassword || !confirmPassword) {
       toast.error("Semua field password harus diisi");
       return;
     }
@@ -96,11 +128,21 @@ export default function ProfilPage() {
 
     setIsSubmitting(true);
     try {
-      await changePassword({
-        old_password: oldPassword,
-        new_password: newPassword,
-      });
-      toast.success("Password berhasil diubah!");
+      const payload = needsInitialPassword
+        ? { new_password: newPassword }
+        : { old_password: oldPassword, new_password: newPassword };
+
+      await changePassword(payload);
+
+      if (needsInitialPassword) {
+        const updatedUser = { ...user, has_password: true };
+        setUser(updatedUser);
+        localStorage.setItem("user", JSON.stringify(updatedUser));
+        toast.success("Password berhasil dibuat! Sekarang Anda juga bisa login manual pakai Username & Password.");
+      } else {
+        toast.success("Password berhasil diubah!");
+      }
+
       setOldPassword("");
       setNewPassword("");
       setConfirmPassword("");
@@ -120,14 +162,14 @@ export default function ProfilPage() {
       {/* Page Header */}
       <div className="border-b border-border pb-5">
         <h1 className="text-2xl font-bold tracking-tight text-foreground">Profil Saya</h1>
-        <p className="text-muted-foreground mt-1">Informasi akun, email pemulihan, dan keamanan</p>
+        <p className="text-muted-foreground mt-1">Informasi akun, nama profil, dan keamanan</p>
       </div>
 
       {/* Profile Card */}
       <div className="bg-card border border-border rounded-2xl p-6 shadow-sm">
         <div className="flex items-center gap-4 mb-6 pb-6 border-b border-border">
           <div className="h-16 w-16 rounded-full bg-primary/10 text-primary flex items-center justify-center font-bold text-2xl shrink-0">
-            {getInitials(user?.username)}
+            {getInitials(user?.nama || user?.username)}
           </div>
           <div>
             <h2 className="text-xl font-bold text-foreground">{user?.nama || "User"}</h2>
@@ -135,24 +177,54 @@ export default function ProfilPage() {
           </div>
         </div>
 
-        {/* Info Section */}
-        <div className="space-y-4">
+        {/* Info & Edit Nama Section */}
+        <div className="space-y-5">
           <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider flex items-center gap-2">
-            <User className="w-4 h-4" /> Informasi Akun
+            <User className="w-4 h-4" /> Informasi Akun & Edit Profil
           </h3>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-muted-foreground">Nama Lengkap</label>
-              <div className="w-full bg-muted/50 border border-border rounded-xl px-4 py-2.5 text-foreground text-sm font-medium">
-                {user?.nama || "-"}
-              </div>
+
+          {/* Form Edit Nama Lengkap */}
+          <form onSubmit={handleNameSave} className="space-y-2">
+            <Label htmlFor="nama" className="text-xs font-semibold text-foreground flex items-center justify-between">
+              <span>Nama Lengkap (Dapat Diedit)</span>
+              {nama.trim() !== user?.nama && (
+                <span className="text-[11px] text-amber-600 dark:text-amber-400 font-medium">Ada perubahan yang belum disimpan</span>
+              )}
+            </Label>
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <Input
+                id="nama"
+                type="text"
+                placeholder="Masukkan nama lengkap..."
+                value={nama}
+                onChange={(e) => setNama(e.target.value)}
+                className="bg-background border-border text-foreground h-11 rounded-xl flex-1"
+                required
+              />
+              <Button
+                type="submit"
+                disabled={isUpdatingName || nama.trim() === user?.nama}
+                className="h-11 rounded-xl px-5 font-semibold bg-indigo-600 hover:bg-indigo-700 text-white shrink-0"
+              >
+                {isUpdatingName ? "Menyimpan..." : "Simpan Nama"}
+              </Button>
             </div>
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold text-muted-foreground">Username / Inisial</label>
-              <div className="w-full bg-muted/50 border border-border rounded-xl px-4 py-2.5 text-foreground text-sm font-medium">
-                {user?.username || "-"}
-              </div>
+          </form>
+
+          {/* Field Username / Inisial (Terkunci) */}
+          <div className="space-y-1.5">
+            <Label className="text-xs font-semibold text-muted-foreground flex items-center gap-1.5">
+              <Lock className="w-3.5 h-3.5 text-muted-foreground" /> Username / Inisial (Terkunci)
+            </Label>
+            <div className="w-full bg-muted/40 border border-border/80 rounded-xl px-4 py-2.5 text-muted-foreground text-sm font-medium flex items-center justify-between">
+              <span>{user?.username || "-"}</span>
+              <span className="text-[11px] font-medium text-muted-foreground/70 bg-muted px-2.5 py-0.5 rounded-md">
+                Tidak dapat diubah
+              </span>
             </div>
+            <p className="text-[11px] text-muted-foreground">
+              Username digunakan sebagai identitas unik sistem dan tidak dapat diubah sendiri.
+            </p>
           </div>
         </div>
       </div>
@@ -202,40 +274,55 @@ export default function ProfilPage() {
         </form>
       </div>
 
-      {/* Change Password Card */}
+      {/* Change / Create Password Card */}
       <div className="bg-card border border-border rounded-2xl p-6 shadow-sm">
-        <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider flex items-center gap-2 mb-5">
-          <Lock className="w-4 h-4" /> Ganti Password
-        </h3>
+        <div className="flex items-center justify-between mb-4">
+          <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider flex items-center gap-2">
+            <Lock className="w-4 h-4" /> {needsInitialPassword ? "Buat Password Akun" : "Ganti Password"}
+          </h3>
+          {needsInitialPassword && (
+            <span className="text-xs font-semibold text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 rounded-full px-2.5 py-0.5">
+              Belum Ada Password Manual
+            </span>
+          )}
+        </div>
+
+        {needsInitialPassword && (
+          <p className="text-xs text-muted-foreground mb-4 bg-muted/40 border border-border/60 rounded-xl p-3">
+            Anda login melalui akun Google dan belum menyetel password manual. Buat password di sini jika sewaktu-waktu ingin login menggunakan <strong>Username &amp; Password</strong>.
+          </p>
+        )}
 
         <form onSubmit={handlePasswordChange} className="space-y-4">
-          {/* Old Password */}
-          <div className="space-y-1.5">
-            <label className="text-sm font-semibold text-foreground">Password Saat Ini</label>
-            <div className="relative">
-              <input
-                type={showOld ? "text" : "password"}
-                placeholder="Masukkan password saat ini..."
-                value={oldPassword}
-                onChange={(e) => setOldPassword(e.target.value)}
-                className="w-full bg-background border border-border rounded-xl px-4 py-2.5 pr-11 text-foreground text-sm focus:outline-none focus:ring-2 focus:ring-primary/20"
-              />
-              <button type="button" onClick={() => setShowOld(!showOld)} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors">
-                {showOld ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-              </button>
+          {/* Old Password - hanya ditampilkan jika user sudah punya password manual */}
+          {!needsInitialPassword && (
+            <div className="space-y-1.5">
+              <Label className="text-sm font-semibold text-foreground">Password Saat Ini</Label>
+              <div className="relative">
+                <Input
+                  type={showOld ? "text" : "password"}
+                  placeholder="Masukkan password saat ini..."
+                  value={oldPassword}
+                  onChange={(e) => setOldPassword(e.target.value)}
+                  className="w-full bg-background border-border rounded-xl pr-11 text-foreground text-sm"
+                />
+                <button type="button" onClick={() => setShowOld(!showOld)} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors">
+                  {showOld ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
             </div>
-          </div>
+          )}
 
           {/* New Password */}
           <div className="space-y-1.5">
-            <label className="text-sm font-semibold text-foreground">Password Baru</label>
+            <Label className="text-sm font-semibold text-foreground">Password Baru</Label>
             <div className="relative">
-              <input
+              <Input
                 type={showNew ? "text" : "password"}
                 placeholder="Minimal 8 karakter kombinasi..."
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
-                className="w-full bg-background border border-border rounded-xl px-4 py-2.5 pr-11 text-foreground text-sm focus:outline-none focus:ring-2 focus:ring-primary/20"
+                className="w-full bg-background border-border rounded-xl pr-11 text-foreground text-sm"
               />
               <button type="button" onClick={() => setShowNew(!showNew)} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors">
                 {showNew ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -246,14 +333,14 @@ export default function ProfilPage() {
 
           {/* Confirm Password */}
           <div className="space-y-1.5">
-            <label className="text-sm font-semibold text-foreground">Konfirmasi Password Baru</label>
+            <Label className="text-sm font-semibold text-foreground">Konfirmasi Password Baru</Label>
             <div className="relative">
-              <input
+              <Input
                 type={showConfirm ? "text" : "password"}
                 placeholder="Ulangi password baru..."
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
-                className="w-full bg-background border border-border rounded-xl px-4 py-2.5 pr-11 text-foreground text-sm focus:outline-none focus:ring-2 focus:ring-primary/20"
+                className="w-full bg-background border-border rounded-xl pr-11 text-foreground text-sm"
               />
               <button type="button" onClick={() => setShowConfirm(!showConfirm)} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors">
                 {showConfirm ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -264,7 +351,7 @@ export default function ProfilPage() {
           <div className="pt-2 flex justify-end">
             <Button type="submit" disabled={isSubmitting} className="rounded-xl font-semibold gap-2 bg-indigo-600 hover:bg-indigo-700 text-white">
               <Check className="w-4 h-4" />
-              {isSubmitting ? "Menyimpan..." : "Simpan Password Baru"}
+              {isSubmitting ? "Menyimpan..." : needsInitialPassword ? "Buat Password" : "Simpan Password Baru"}
             </Button>
           </div>
         </form>
