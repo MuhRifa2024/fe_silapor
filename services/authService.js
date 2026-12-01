@@ -15,6 +15,11 @@ export const changePassword = async (data) => {
   return response.data;
 };
 
+export const updateProfileName = async (data) => {
+  const response = await api.put('/profile/name', data);
+  return response.data;
+};
+
 export const updateProfileEmail = async (data) => {
   const response = await api.put('/profile/email', data);
   return response.data;
@@ -37,5 +42,15 @@ export const resetPassword = async (data) => {
 
 export const adminResetPassword = async (userId, data) => {
   const response = await api.put(`/users/${userId}/reset-password`, data);
+  return response.data;
+};
+
+export const googleLogin = async (data) => {
+  const response = await api.post('/auth/google', data);
+  return response.data;
+};
+
+export const googleCompleteRegister = async (data) => {
+  const response = await api.post('/auth/google/complete', data);
   return response.data;
 };
