@@ -54,8 +54,3 @@ export const googleLogin = async (data) => {
   const response = await api.post('/auth/google', data);
   return response.data;
 };
-
-export const googleCompleteRegister = async (data) => {
-  const response = await api.post('/auth/google/complete', data);
-  return response.data;
-};

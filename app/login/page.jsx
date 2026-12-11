@@ -57,6 +57,7 @@ export default function LoginPage() {
         }
 
         const res = await googleLogin({
+          token: tokenResponse.access_token,
           email: googleProfile.email,
           nama: googleProfile.name || googleProfile.email.split("@")[0],
         });
