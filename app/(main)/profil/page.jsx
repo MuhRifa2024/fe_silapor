@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
-import { changePassword, updateProfileEmail, updateProfileName } from "@/services/authService";
+import { changePassword, updateProfileEmail, updateProfileName, verifyProfileEmail } from "@/services/authService";
 import PasswordStrengthIndicator, { isPasswordStrong } from "@/components/ui/PasswordStrengthIndicator";
 
 export default function ProfilPage() {
@@ -20,6 +20,11 @@ export default function ProfilPage() {
   // Email state
   const [email, setEmail] = useState("");
   const [isUpdatingEmail, setIsUpdatingEmail] = useState(false);
+  const [otpSentTo, setOtpSentTo] = useState(null); // email (tersamar) yang sedang menunggu kode verifikasi
+  const [pendingEmail, setPendingEmail] = useState("");
+  const [otp, setOtp] = useState("");
+  const [isVerifying, setIsVerifying] = useState(false);
+  const [resendIn, setResendIn] = useState(0);
 
   // Password state
   const [oldPassword, setOldPassword] = useState("");
@@ -44,6 +49,12 @@ export default function ProfilPage() {
     }
     setLoading(false);
   }, []);
+
+  useEffect(() => {
+    if (resendIn <= 0) return;
+    const timer = setTimeout(() => setResendIn(resendIn - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [resendIn]);
 
   const getInitials = (name) => {
     if (!name) return "U";
@@ -85,27 +96,55 @@ export default function ProfilPage() {
     }
   };
 
-  // Simpan email pemulihan (Hanya Admin yang diizinkan)
-  const handleEmailSave = async (e) => {
+  const emailUnchanged = email.trim().toLowerCase() === (user?.email || "").toLowerCase();
+
+  // Kirim kode verifikasi ke email yang diisi; email baru disimpan setelah kode dikonfirmasi
+  const sendEmailCode = async (target) => {
+    setIsUpdatingEmail(true);
+    try {
+      const res = await updateProfileEmail({ email: target });
+      toast.success(res?.message || "Kode verifikasi telah dikirim");
+      setPendingEmail(target);
+      setOtpSentTo(res?.data?.email || target);
+      setOtp("");
+      setResendIn(60);
+    } catch (error) {
+      toast.error(error.response?.data?.message || "Gagal mengirim kode verifikasi");
+    } finally {
+      setIsUpdatingEmail(false);
+    }
+  };
+
+  const handleEmailSave = (e) => {
     e.preventDefault();
     if (!email.trim()) {
       toast.error("Alamat email tidak boleh kosong");
       return;
     }
+    sendEmailCode(email.trim());
+  };
 
-    setIsUpdatingEmail(true);
+  const handleVerifyEmail = async (e) => {
+    e.preventDefault();
+    if (!/^\d{6}$/.test(otp.trim())) {
+      toast.error("Masukkan 6 digit kode verifikasi");
+      return;
+    }
+
+    setIsVerifying(true);
     try {
-      const res = await updateProfileEmail({ email: email.trim() });
-      toast.success("Email pemulihan akun berhasil disimpan!");
-      if (res.data) {
-        const updatedUser = { ...user, email: res.data.email };
-        setUser(updatedUser);
-        localStorage.setItem("user", JSON.stringify(updatedUser));
-      }
+      const res = await verifyProfileEmail({ otp: otp.trim() });
+      toast.success(res?.message || "Email pemulihan berhasil diverifikasi!");
+      const updatedUser = { ...user, email: res?.data?.email || pendingEmail, email_verified: true };
+      setUser(updatedUser);
+      setEmail(updatedUser.email);
+      localStorage.setItem("user", JSON.stringify(updatedUser));
+      setOtpSentTo(null);
+      setOtp("");
     } catch (error) {
-      toast.error(error.response?.data?.message || "Gagal menyimpan email pemulihan");
+      toast.error(error.response?.data?.message || "Kode verifikasi salah");
     } finally {
-      setIsUpdatingEmail(false);
+      setIsVerifying(false);
     }
   };
 
@@ -235,19 +274,19 @@ export default function ProfilPage() {
           <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider flex items-center gap-2">
             <Mail className="w-4 h-4" /> Email Pemulihan Sandi
           </h3>
-          {user?.email ? (
+          {user?.email && user?.email_verified ? (
             <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-full px-2.5 py-0.5">
-              Terhubung
+              Terverifikasi
             </span>
           ) : (
             <span className="text-xs font-bold text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-full px-2.5 py-0.5">
-              Belum Diisi
+              {user?.email ? "Belum Terverifikasi" : "Belum Diisi"}
             </span>
           )}
         </div>
 
         <p className="text-xs text-muted-foreground mb-4">
-          Email ini digunakan untuk menerima kode verifikasi OTP saat Anda lupa kata sandi. Pastikan menggunakan email aktif.
+          Email ini digunakan untuk menerima kode OTP saat Anda lupa kata sandi. Email harus diverifikasi dengan kode yang dikirim ke alamat tersebut sebelum dapat dipakai.
         </p>
 
         <form onSubmit={handleEmailSave} className="space-y-3">
@@ -265,13 +304,49 @@ export default function ProfilPage() {
             </div>
             <Button
               type="submit"
-              disabled={isUpdatingEmail}
+              disabled={isUpdatingEmail || (emailUnchanged && user?.email_verified) || (otpSentTo && resendIn > 0)}
               className="h-11 rounded-xl px-5 font-semibold bg-indigo-600 hover:bg-indigo-700 text-white"
             >
-              {isUpdatingEmail ? "Menyimpan..." : "Simpan Email"}
+              {isUpdatingEmail ? "Mengirim..." : emailUnchanged && user?.email ? "Kirim Kode Verifikasi" : "Simpan Email"}
             </Button>
           </div>
         </form>
+
+        {otpSentTo && (
+          <form onSubmit={handleVerifyEmail} className="mt-4 space-y-2 bg-muted/40 border border-border/60 rounded-xl p-4">
+            <Label htmlFor="otp-email" className="text-xs font-semibold text-foreground">
+              Kode verifikasi telah dikirim ke {otpSentTo}
+            </Label>
+            <div className="flex flex-col sm:flex-row gap-3">
+              <Input
+                id="otp-email"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                placeholder="6 digit kode"
+                value={otp}
+                onChange={(e) => setOtp(e.target.value.replace(/\D/g, ""))}
+                className="bg-background border-border text-foreground h-11 rounded-xl tracking-[0.4em] font-semibold sm:max-w-[180px]"
+              />
+              <Button
+                type="submit"
+                disabled={isVerifying || otp.length !== 6}
+                className="h-11 rounded-xl px-5 font-semibold bg-indigo-600 hover:bg-indigo-700 text-white"
+              >
+                {isVerifying ? "Memverifikasi..." : "Verifikasi"}
+              </Button>
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              {resendIn > 0 ? (
+                `Kirim ulang kode dalam ${resendIn} detik`
+              ) : (
+                <button type="button" onClick={() => sendEmailCode(pendingEmail)} disabled={isUpdatingEmail} className="font-semibold text-indigo-600 dark:text-indigo-400 hover:underline">
+                  Kirim ulang kode
+                </button>
+              )}
+            </p>
+          </form>
+        )}
       </div>
 
       {/* Change / Create Password Card */}

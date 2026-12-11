@@ -25,6 +25,11 @@ export const updateProfileEmail = async (data) => {
   return response.data;
 };
 
+export const verifyProfileEmail = async (data) => {
+  const response = await api.post('/profile/email/verify', data);
+  return response.data;
+};
+
 export const forgotPassword = async (data) => {
   const response = await api.post('/forgot-password', data);
   return response.data;
