@@ -269,8 +269,15 @@ export default function Header({ user, setIsOpen }) {
         setIsDropdownOpen(false);
       }
     }
+    function handleEscape(event) {
+      if (event.key === "Escape") setIsDropdownOpen(false);
+    }
     document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handleEscape);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleEscape);
+    };
   }, []);
 
   const handleNotificationClick = async (notif) => {
@@ -361,10 +368,12 @@ export default function Header({ user, setIsOpen }) {
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: -10, scale: 0.95 }}
                   transition={{ duration: 0.2 }}
-                  className="fixed left-3 right-3 top-[62px] sm:absolute sm:left-auto sm:right-0 sm:top-[52px] mt-1 max-w-[420px] mx-auto sm:mx-0 sm:w-[380px] sm:max-w-[380px] bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border border-white/60 dark:border-slate-700/60 shadow-2xl rounded-2xl z-50 overflow-hidden origin-top sm:origin-top-right"
+                  /* fixed di dalam header (yang memakai backdrop-blur) mengikuti lebar header, bukan posisi lonceng,
+                     sehingga panel selalu di dalam area konten dan tidak terpotong sidebar di layar tablet */
+                  className="fixed left-3 right-3 top-[62px] mt-1 sm:left-auto sm:right-4 sm:w-[380px] max-w-[420px] sm:max-w-[min(380px,calc(100%-2rem))] mx-auto sm:mx-0 flex flex-col max-h-[calc(100dvh-80px)] sm:max-h-[min(560px,calc(100dvh-80px))] bg-white/95 dark:bg-slate-900/95 backdrop-blur-xl border border-white/60 dark:border-slate-700/60 shadow-2xl rounded-2xl z-50 overflow-hidden origin-top sm:origin-top-right"
                 >
                   {/* Header Dropdown */}
-                  <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100/60 dark:border-slate-800/60 bg-white/60 dark:bg-slate-950/60">
+                  <div className="shrink-0 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-3 border-b border-slate-100/60 dark:border-slate-800/60 bg-white/60 dark:bg-slate-950/60">
                     <div className="flex items-center gap-1.5">
                       <h3 className="font-bold text-sm text-slate-900 dark:text-slate-100">Notifikasi</h3>
                       {unreadCount > 0 && (
@@ -386,7 +395,7 @@ export default function Header({ user, setIsOpen }) {
                   </div>
 
                   {/* Banner Status Desktop Push Notification */}
-                  <div className="px-3.5 py-2 bg-slate-50/80 dark:bg-slate-800/50 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="shrink-0 px-3.5 py-2 bg-slate-50/80 dark:bg-slate-800/50 border-b border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
                     {browserPermission === "granted" ? (
                       <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-medium text-[11px]">
                         <ShieldCheck className="w-3.5 h-3.5" /> Desktop Push Aktif
@@ -411,7 +420,7 @@ export default function Header({ user, setIsOpen }) {
                   </div>
 
                   {/* Daftar Notifikasi */}
-                  <div className="max-h-[60vh] sm:max-h-[380px] overflow-y-auto divide-y divide-slate-100/50 dark:divide-slate-800/50">
+                  <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain divide-y divide-slate-100/50 dark:divide-slate-800/50">
                     {notifications.length === 0 ? (
                       <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400 flex flex-col items-center gap-2">
                         <Bell className="h-8 w-8 text-slate-300 dark:text-slate-600" />
