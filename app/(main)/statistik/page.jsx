@@ -9,11 +9,13 @@ import {
 import { 
   Calendar, TrendingUp, BarChart3, Clock, AlertTriangle, Star, 
   Award, CheckCircle2, XCircle, Download, Printer, Filter, 
-  ArrowUpRight, FileSpreadsheet, RefreshCw, Layers
+  ArrowUpRight, FileSpreadsheet, FileText, RefreshCw, Layers
 } from "lucide-react";
 import { useState, useEffect, useMemo } from "react";
 import { getLaporanList } from "@/services/laporanService";
 import { motion, AnimatePresence } from "framer-motion";
+import { toast } from "sonner";
+import { hitungPeringkatPetugas, MIN_SELESAI } from "@/lib/peringkatPetugas";
 
 const MONTH_NAMES = [
   "Januari", "Februari", "Maret", "April", "Mei", "Juni",
@@ -37,26 +39,11 @@ const parseDate = (dStr) => {
 
 // Format durasi jam ke Hari + Jam
 const formatDuration = (hours) => {
-  if (!hours || hours <= 0) return "0 Jam";
-  if (hours < 24) return `${hours} Jam`;
+  if (!hours || hours <= 0) return "0 jam";
+  if (hours < 24) return `${hours} jam`;
   const days = Math.floor(hours / 24);
   const remainingHours = hours % 24;
-  return remainingHours > 0 ? `${days}h ${remainingHours}j` : `${days} Hari`;
-};
-
-// Helper format cell CSV (Mencegah teks terpotong dan menjaga tipe Number)
-const escapeCsv = (val, delimiter = ";") => {
-  if (val === null || val === undefined) return "";
-  const str = String(val).trim();
-  // Jika angka murni, biarkan tanpa petik agar Excel mengenali sebagai tipe Angka (bukan teks)
-  if (/^-?\d+(\.\d+)?$/.test(str)) {
-    return str;
-  }
-  // Jika mengandung pemisah, petik, atau baris baru, bungkus dengan petik ganda
-  if (str.includes(delimiter) || str.includes('"') || str.includes('\n') || str.includes('\r')) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
+  return remainingHours > 0 ? `${days} hari ${remainingHours} jam` : `${days} hari`;
 };
 
 export default function StatistikPage() {
@@ -126,8 +113,8 @@ export default function StatistikPage() {
       ? Math.round((selesaiTahunIni / tahunTerpilihReports.length) * 100) 
       : 0;
 
-    // Rata-rata waktu penyelesaian keseluruhan
-    const laporanSelesai = laporanRaw.filter(l => l.status === "selesai");
+    // Rata-rata waktu penyelesaian pada tahun terpilih
+    const laporanSelesai = tahunTerpilihReports.filter(l => l.status === "selesai");
     let avgHours = 0;
     if (laporanSelesai.length > 0) {
       let totalMs = 0;
@@ -151,56 +138,21 @@ export default function StatistikPage() {
     // Dieskalasi (Prioritas Tinggi)
     const dieskalasi = laporanRaw.filter(l => l.prioritas === "tinggi").length;
 
-    // Petugas Teraktif & Terbaik
-    const petMap = {};
-    const petRatingMap = {};
-    laporanRaw.forEach(l => {
-      const petugasNama = l.petugas?.nama || l.kategori?.petugas?.nama;
-      if (petugasNama && l.status === "selesai") {
-        petMap[petugasNama] = (petMap[petugasNama] || 0) + 1;
-        
-        if (!petRatingMap[petugasNama]) {
-          petRatingMap[petugasNama] = { totalRating: 0, countRating: 0, missedDeadline: 0 };
-        }
-        if (l.rating && l.rating > 0) {
-          petRatingMap[petugasNama].totalRating += l.rating;
-          petRatingMap[petugasNama].countRating += 1;
-        }
-        // Cek SLA / Deadline
-        if (l.tenggat_waktu && l.tanggal_selesai) {
-          const dl = parseDate(l.tenggat_waktu)?.getTime();
-          const sl = parseDate(l.tanggal_selesai)?.getTime();
-          if (dl && sl && sl > dl) {
-            petRatingMap[petugasNama].missedDeadline += 1;
-          }
-        } else if (l.prioritas === "tinggi") {
-          petRatingMap[petugasNama].missedDeadline += 1;
-        }
-      }
+    // Petugas Terbaik (penilaian adil, lihat lib/peringkatPetugas.js) & Teraktif pada tahun terpilih
+    const { peringkat: peringkatPetugas, belumMemenuhi } = hitungPeringkatPetugas(tahunTerpilihReports);
+    const terbaik = peringkatPetugas[0];
+    const bestPetugas = terbaik ? terbaik.nama : "Belum cukup data";
+    const bestMetrik = terbaik
+      ? `Skor ${terbaik.skor} | ${terbaik.selesai} selesai | ${terbaik.persenTepat ?? "-"}% tepat waktu`
+      : `Minimal ${MIN_SELESAI} laporan selesai di ${selectedYear}`;
+
+    const jumlahSelesai = {};
+    tahunTerpilihReports.forEach(l => {
+      const nama = l.petugas?.nama || l.kategori?.petugas?.nama;
+      if (nama && l.status === "selesai") jumlahSelesai[nama] = (jumlahSelesai[nama] || 0) + 1;
     });
-
-    let topPetugas = "Belum ada";
-    let topCount = 0;
-    let bestPetugas = "Belum ada";
-    let bestScore = -999;
-    let bestMetrik = "Belum ada rating";
-
-    for (const [name, count] of Object.entries(petMap)) {
-      if (count > topCount) {
-        topPetugas = name;
-        topCount = count;
-      }
-      const rm = petRatingMap[name];
-      if (rm && rm.countRating > 0) {
-        const avgRating = rm.totalRating / rm.countRating;
-        const score = (avgRating * 10) + (count * 2) - (rm.missedDeadline * 5);
-        if (score > bestScore) {
-          bestScore = score;
-          bestPetugas = name;
-          bestMetrik = `★ ${avgRating.toFixed(1)} | ${count} selesai | ${rm.missedDeadline} telat`;
-        }
-      }
-    }
+    const [topPetugas, topCount] = Object.entries(jumlahSelesai)
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0] || ["Belum ada", 0];
 
     return {
       totalSemua,
@@ -214,7 +166,9 @@ export default function StatistikPage() {
       topPetugas,
       topCount,
       bestPetugas,
-      bestMetrik
+      bestMetrik,
+      peringkatPetugas,
+      belumMemenuhi
     };
   }, [laporanRaw, selectedYear, currentMonth, currentYear]);
 
@@ -276,11 +230,14 @@ export default function StatistikPage() {
         selesai: acc.selesai + curr.selesai,
         diproses: acc.diproses + curr.diproses,
         ditolak: acc.ditolak + curr.ditolak,
+        totalMs: acc.totalMs + curr.totalMs,
+        countDur: acc.countDur + curr.countDur,
       }),
-      { total: 0, selesai: 0, diproses: 0, ditolak: 0 }
+      { total: 0, selesai: 0, diproses: 0, ditolak: 0, totalMs: 0, countDur: 0 }
     );
     const rate = sum.total > 0 ? Math.round((sum.selesai / sum.total) * 100) : 0;
-    return { ...sum, rate };
+    const avgHours = sum.countDur > 0 ? Math.round((sum.totalMs / sum.countDur) / (1000 * 60 * 60)) : 0;
+    return { ...sum, rate, avgHours };
   }, [rekapBulanan]);
 
   // 4. Olah Data Rekapitulasi Tahunan (Multi-Tahun)
@@ -377,354 +334,97 @@ export default function StatistikPage() {
       .sort((a, b) => b.total - a.total);
   }, [laporanRaw]);
 
-  // 7. GENERATOR TEMPLATE CSV (DENGAN PEMISAH TITIK-KOMA ";" AGAR LANGSUNG BERKOLOM RAPI DI EXCEL)
-  const generateCsvBulanan = (delimiter = ";") => {
-    const d = delimiter;
-    const now = new Date();
-    const tanggalCetak = now.toLocaleDateString("id-ID", {
-      day: "numeric",
-      month: "long",
-      year: "numeric"
-    }) + ", " + now.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }) + " WIB";
-
-    const headers = [
-      "No",
-      "Bulan",
-      "Tahun",
-      "Total Masuk",
-      "Selesai",
-      "Sedang Diproses",
-      "Ditolak",
-      "Tingkat Penyelesaian (%)",
-      "Rata-rata Waktu",
-      "Status Evaluasi"
-    ];
-
-    const lines = [
-      ["SISTEM INFORMASI PENGADUAN FASILITAS KAMPUS (SILAPOR)"].join(d),
-      [`LAPORAN REKAPITULASI PENGADUAN BULANAN - TAHUN ${selectedYear}`].join(d),
-      [`Tanggal Ekspor: ${tanggalCetak} | Operator: Administrator Sistem`].join(d),
-      [""].join(d),
-      headers.map(c => escapeCsv(c, d)).join(d),
-      ...rekapBulanan.map((b, i) => {
-        let statusKinerja = "Tidak Ada Laporan";
-        if (b.total > 0) {
-          if (Number(selectedYear) === currentYear && b.idx === currentMonth) {
-            statusKinerja = "Sedang Berjalan";
-          } else if (b.rate >= 80) {
-            statusKinerja = "Optimal";
-          } else if (b.rate >= 50) {
-            statusKinerja = "Cukup Baik";
-          } else {
-            statusKinerja = "Perlu Evaluasi";
-          }
-        }
-
-        return [
-          i + 1,
-          b.nama,
-          selectedYear,
-          b.total,
-          b.selesai,
-          b.diproses,
-          b.ditolak,
-          `${b.rate}%`,
-          b.countDur > 0 ? formatDuration(b.avgHours) : "-",
-          statusKinerja
-        ].map(c => escapeCsv(c, d)).join(d);
-      }),
-      [
-        "TOTAL",
-        `Akumulasi Tahun ${selectedYear}`,
-        selectedYear,
-        totalRekapBulanan.total,
-        totalRekapBulanan.selesai,
-        totalRekapBulanan.diproses,
-        totalRekapBulanan.ditolak,
-        `${totalRekapBulanan.rate}%`,
-        formatDuration(summaryMetrics.avgHours),
-        "Akumulasi"
-      ].map(c => escapeCsv(c, d)).join(d),
-      [""].join(d),
-      ["--- RINGKASAN INDIKATOR KINERJA UTAMA (KPI) ---"].join(d),
-      ["Indikator", "Nilai", "Keterangan"].map(c => escapeCsv(c, d)).join(d),
-      ["Total Pengaduan Masuk", totalRekapBulanan.total, `Seluruh laporan fasilitas tahun ${selectedYear}`].map(c => escapeCsv(c, d)).join(d),
-      ["Pengaduan Selesai", totalRekapBulanan.selesai, "Berhasil ditangani teknisi"].map(c => escapeCsv(c, d)).join(d),
-      ["Sedang Diproses", totalRekapBulanan.diproses, "Dalam tahap pengerjaan"].map(c => escapeCsv(c, d)).join(d),
-      ["Pengaduan Ditolak", totalRekapBulanan.ditolak, "Ditolak / tidak relevan"].map(c => escapeCsv(c, d)).join(d),
-      ["Tingkat Penyelesaian (SLA)", `${totalRekapBulanan.rate}%`, "Efektivitas penanganan"].map(c => escapeCsv(c, d)).join(d),
-      ["Rata-rata Waktu Respons", formatDuration(summaryMetrics.avgHours), "Efektivitas waktu penanganan"].map(c => escapeCsv(c, d)).join(d),
-      ["Laporan Dieskalasi", summaryMetrics.dieskalasi, "Prioritas tinggi / risiko SLA"].map(c => escapeCsv(c, d)).join(d),
-      ["Petugas Terbaik", summaryMetrics.bestPetugas, summaryMetrics.bestMetrik].map(c => escapeCsv(c, d)).join(d),
-      ["Petugas Teraktif", summaryMetrics.topPetugas, `Menyelesaikan ${summaryMetrics.topCount} laporan`].map(c => escapeCsv(c, d)).join(d)
-    ];
-
-    return "\uFEFF" + lines.join("\r\n");
+  // 7. Status evaluasi per periode (dipakai tabel layar dan file unduhan)
+  const statusBulan = (b) => {
+    if (b.total === 0) return "Tidak Ada Laporan";
+    if (Number(selectedYear) === currentYear && b.idx === currentMonth) return "Sedang Berjalan";
+    if (b.rate >= 80) return "Optimal";
+    if (b.rate >= 50) return "Cukup Baik";
+    return "Perlu Evaluasi";
   };
+  const statusTahun = (y) => (y.rate >= 80 ? "Optimal" : y.rate >= 50 ? "Cukup Baik" : "Perlu Evaluasi");
 
-  const generateCsvTahunan = (delimiter = ";") => {
-    const d = delimiter;
-    const now = new Date();
-    const tanggalCetak = now.toLocaleDateString("id-ID", {
-      day: "numeric",
-      month: "long",
-      year: "numeric"
-    }) + ", " + now.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }) + " WIB";
-
-    const headers = [
-      "No",
-      "Tahun",
-      "Total Laporan Masuk",
-      "Selesai",
-      "Sedang Diproses",
-      "Ditolak",
-      "Tingkat Penyelesaian (%)",
-      "Rata-rata Waktu",
-      "Status Evaluasi"
-    ];
-
-    const lines = [
-      ["SISTEM INFORMASI PENGADUAN FASILITAS KAMPUS (SILAPOR)"].join(d),
-      ["LAPORAN REKAPITULASI PENGADUAN TAHUNAN (MULTI-TAHUN)"].join(d),
-      [`Tanggal Ekspor: ${tanggalCetak} | Operator: Administrator Sistem`].join(d),
-      [""].join(d),
-      headers.map(c => escapeCsv(c, d)).join(d),
-      ...rekapTahunan.map((y, i) => {
-        let statusEvaluasi = "Perlu Evaluasi";
-        if (y.rate >= 80) statusEvaluasi = "Optimal";
-        else if (y.rate >= 50) statusEvaluasi = "Cukup Baik";
-
-        return [
-          i + 1,
-          y.tahun,
-          y.total,
-          y.selesai,
-          y.diproses,
-          y.ditolak,
-          `${y.rate}%`,
-          formatDuration(y.avgHours),
-          statusEvaluasi
-        ].map(c => escapeCsv(c, d)).join(d);
-      }),
-      [""].join(d),
-      ["--- RINGKASAN KESELURUHAN SISTEM ---"].join(d),
-      ["Indikator", "Nilai", "Keterangan"].map(c => escapeCsv(c, d)).join(d),
-      ["Total Seluruh Laporan", summaryMetrics.totalSemua, "Akumulasi laporan dari seluruh tahun"].map(c => escapeCsv(c, d)).join(d),
-      ["Total Laporan Selesai", laporanRaw.filter(l => l.status === "selesai").length, "Telah tuntas dikerjakan"].map(c => escapeCsv(c, d)).join(d),
-      ["Rata-rata Waktu Selesai", formatDuration(summaryMetrics.avgHours), "Efektivitas seluruh teknisi"].map(c => escapeCsv(c, d)).join(d),
-      ["Laporan Prioritas Tinggi", summaryMetrics.dieskalasi, "Laporan prioritas tinggi tercatat"].map(c => escapeCsv(c, d)).join(d)
-    ];
-
-    return "\uFEFF" + lines.join("\r\n");
-  };
-
-  // 8. GENERATOR FORMAT EXCEL (.XLS RESMI DENGAN STYLING WARNA)
-  const handleExportExcel = (type) => {
+  // 8. Data laporan yang diunduh (Excel & PDF memakai data yang sama dengan tabel di layar)
+  const buatDataUnduh = (type) => {
     const isBulanan = type === "bulanan";
     const now = new Date();
-    const tanggalCetak = now.toLocaleDateString("id-ID", {
-      day: "numeric",
-      month: "long",
-      year: "numeric"
-    }) + ", " + now.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }) + " WIB";
+    const tanggalCetak = now.toLocaleDateString("id-ID", { day: "numeric", month: "long", year: "numeric" }) +
+      ", " + now.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }) + " WIB";
+    const durasi = (jam, ada) => (ada ? formatDuration(jam) : "-");
+    const kolomData = [
+      { header: "Total Masuk", key: "total", lebar: 12, tipe: "angka" },
+      { header: "Selesai", key: "selesai", lebar: 10, tipe: "angka" },
+      { header: "Sedang Diproses", key: "diproses", lebar: 12, tipe: "angka" },
+      { header: "Ditolak", key: "ditolak", lebar: 10, tipe: "angka" },
+      { header: "Tingkat Penyelesaian", key: "rate", lebar: 14, tipe: "persen" },
+      { header: "Rata-rata Waktu Selesai", key: "durasi", lebar: 20, tipe: "teks" },
+      { header: "Status Evaluasi", key: "status", lebar: 18, tipe: "teks" },
+    ];
+    const ringkas = (x) => ({ total: x.total, selesai: x.selesai, diproses: x.diproses, ditolak: x.ditolak, rate: x.rate / 100 });
 
-    const title = isBulanan ? `Rekapitulasi Bulanan ${selectedYear}` : "Rekapitulasi Tahunan";
+    const ringkasan = isBulanan
+      ? [
+          ["Total Pengaduan Masuk", totalRekapBulanan.total, `Seluruh laporan fasilitas tahun ${selectedYear}`],
+          ["Pengaduan Selesai", totalRekapBulanan.selesai, "Berhasil ditangani petugas"],
+          ["Sedang Diproses", totalRekapBulanan.diproses, "Dalam tahap pengerjaan"],
+          ["Pengaduan Ditolak", totalRekapBulanan.ditolak, "Ditolak / tidak relevan"],
+          ["Tingkat Penyelesaian", `${totalRekapBulanan.rate}%`, "Persentase laporan yang selesai"],
+          ["Rata-rata Waktu Selesai", durasi(totalRekapBulanan.avgHours, totalRekapBulanan.countDur > 0), "Dari laporan masuk sampai selesai"],
+          ["Laporan Prioritas Tinggi", summaryMetrics.dieskalasi, "Prioritas tinggi / risiko SLA"],
+          ["Petugas Terbaik", summaryMetrics.bestPetugas, summaryMetrics.bestMetrik],
+          ["Petugas Teraktif", summaryMetrics.topPetugas, `Menyelesaikan ${summaryMetrics.topCount} laporan`],
+        ]
+      : [
+          ["Total Seluruh Laporan", summaryMetrics.totalSemua, "Akumulasi laporan dari seluruh tahun"],
+          ["Total Laporan Selesai", laporanRaw.filter(l => l.status === "selesai").length, "Telah tuntas dikerjakan"],
+          ["Laporan Prioritas Tinggi", laporanRaw.filter(l => l.prioritas === "tinggi").length, "Laporan prioritas tinggi tercatat"],
+        ];
 
-    let tableHeaderHtml = "";
-    let tableRowsHtml = "";
-    let tableFooterHtml = "";
-
-    if (isBulanan) {
-      tableHeaderHtml = `
-        <tr>
-          <th style="background-color:#4338ca;color:#ffffff;border:1px solid #312e81;padding:8px;font-size:11pt;">No</th>
-          <th style="background-color:#4338ca;color:#ffffff;border:1px solid #312e81;padding:8px;font-size:11pt;">Bulan</th>
-          <th style="background-color:#4338ca;color:#ffffff;border:1px solid #312e81;padding:8px;font-size:11pt;">Tahun</th>
-          <th style="background-color:#4338ca;color:#ffffff;border:1px solid #312e81;padding:8px;font-size:11pt;">Total Masuk</th>
-          <th style="background-color:#4338ca;color:#ffffff;border:1px solid #312e81;padding:8px;font-size:11pt;">Selesai</th>
-          <th style="background-color:#4338ca;color:#ffffff;border:1px solid #312e81;padding:8px;font-size:11pt;">Sedang Diproses</th>
-          <th style="background-color:#4338ca;color:#ffffff;border:1px solid #312e81;padding:8px;font-size:11pt;">Ditolak</th>
-          <th style="background-color:#4338ca;color:#ffffff;border:1px solid #312e81;padding:8px;font-size:11pt;">Tingkat Penyelesaian (%)</th>
-          <th style="background-color:#4338ca;color:#ffffff;border:1px solid #312e81;padding:8px;font-size:11pt;">Rata-rata Waktu</th>
-          <th style="background-color:#4338ca;color:#ffffff;border:1px solid #312e81;padding:8px;font-size:11pt;">Status Kinerja</th>
-        </tr>
-      `;
-
-      tableRowsHtml = rekapBulanan.map((b, i) => {
-        let statusKinerja = "Tidak Ada Laporan";
-        let statusBg = "#f8fafc";
-        let statusColor = "#64748b";
-        if (b.total > 0) {
-          if (Number(selectedYear) === currentYear && b.idx === currentMonth) {
-            statusKinerja = "Sedang Berjalan";
-            statusBg = "#e0e7ff";
-            statusColor = "#3730a3";
-          } else if (b.rate >= 80) {
-            statusKinerja = "Optimal (Sangat Baik)";
-            statusBg = "#d1fae5";
-            statusColor = "#065f46";
-          } else if (b.rate >= 50) {
-            statusKinerja = "Cukup Baik";
-            statusBg = "#dbeafe";
-            statusColor = "#1e40af";
-          } else {
-            statusKinerja = "Perlu Evaluasi";
-            statusBg = "#fef3c7";
-            statusColor = "#92400e";
-          }
-        }
-
-        const rowBg = i % 2 === 0 ? "#ffffff" : "#f8fafc";
-        return `
-          <tr style="background-color:${rowBg};">
-            <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">${i + 1}</td>
-            <td style="border:1px solid #cbd5e1;padding:6px;font-weight:bold;">${b.nama}</td>
-            <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">${selectedYear}</td>
-            <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;font-weight:bold;color:#1e293b;">${b.total}</td>
-            <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;background-color:#d1fae5;color:#065f46;font-weight:bold;">${b.selesai}</td>
-            <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;background-color:#fef3c7;color:#92400e;font-weight:bold;">${b.diproses}</td>
-            <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;background-color:#ffe4e6;color:#9f1239;font-weight:bold;">${b.ditolak}</td>
-            <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;font-weight:bold;color:#059669;">${b.rate}%</td>
-            <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">${b.countDur > 0 ? formatDuration(b.avgHours) : "-"}</td>
-            <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;background-color:${statusBg};color:${statusColor};font-weight:bold;">${statusKinerja}</td>
-          </tr>
-        `;
-      }).join("");
-
-      tableFooterHtml = `
-        <tr style="background-color:#e2e8f0;font-weight:bold;border-top:2px solid #475569;">
-          <td colspan="3" style="border:1px solid #cbd5e1;padding:8px;font-weight:bold;text-align:right;">TOTAL TAHUN ${selectedYear}:</td>
-          <td style="border:1px solid #cbd5e1;padding:8px;text-align:center;color:#4338ca;font-size:12pt;">${totalRekapBulanan.total}</td>
-          <td style="border:1px solid #cbd5e1;padding:8px;text-align:center;color:#065f46;font-size:12pt;background-color:#d1fae5;">${totalRekapBulanan.selesai}</td>
-          <td style="border:1px solid #cbd5e1;padding:8px;text-align:center;color:#92400e;font-size:12pt;background-color:#fef3c7;">${totalRekapBulanan.diproses}</td>
-          <td style="border:1px solid #cbd5e1;padding:8px;text-align:center;color:#9f1239;font-size:12pt;background-color:#ffe4e6;">${totalRekapBulanan.ditolak}</td>
-          <td style="border:1px solid #cbd5e1;padding:8px;text-align:center;color:#059669;font-size:12pt;">${totalRekapBulanan.rate}%</td>
-          <td style="border:1px solid #cbd5e1;padding:8px;text-align:center;">${formatDuration(summaryMetrics.avgHours)}</td>
-          <td style="border:1px solid #cbd5e1;padding:8px;text-align:center;color:#4338ca;">Akumulasi</td>
-        </tr>
-      `;
-    } else {
-      tableHeaderHtml = `
-        <tr>
-          <th style="background-color:#4338ca;color:#ffffff;border:1px solid #312e81;padding:8px;font-size:11pt;">No</th>
-          <th style="background-color:#4338ca;color:#ffffff;border:1px solid #312e81;padding:8px;font-size:11pt;">Tahun</th>
-          <th style="background-color:#4338ca;color:#ffffff;border:1px solid #312e81;padding:8px;font-size:11pt;">Total Pengaduan</th>
-          <th style="background-color:#4338ca;color:#ffffff;border:1px solid #312e81;padding:8px;font-size:11pt;">Selesai</th>
-          <th style="background-color:#4338ca;color:#ffffff;border:1px solid #312e81;padding:8px;font-size:11pt;">Sedang Diproses</th>
-          <th style="background-color:#4338ca;color:#ffffff;border:1px solid #312e81;padding:8px;font-size:11pt;">Ditolak</th>
-          <th style="background-color:#4338ca;color:#ffffff;border:1px solid #312e81;padding:8px;font-size:11pt;">Tingkat Penyelesaian (%)</th>
-          <th style="background-color:#4338ca;color:#ffffff;border:1px solid #312e81;padding:8px;font-size:11pt;">Rata-rata Waktu Selesai</th>
-          <th style="background-color:#4338ca;color:#ffffff;border:1px solid #312e81;padding:8px;font-size:11pt;">Status Evaluasi</th>
-        </tr>
-      `;
-
-      tableRowsHtml = rekapTahunan.map((y, i) => {
-        let statusEvaluasi = "Perlu Evaluasi";
-        let statusBg = "#fef3c7";
-        let statusColor = "#92400e";
-        if (y.rate >= 80) {
-          statusEvaluasi = "Optimal (Sangat Baik)";
-          statusBg = "#d1fae5";
-          statusColor = "#065f46";
-        } else if (y.rate >= 50) {
-          statusEvaluasi = "Cukup Baik";
-          statusBg = "#dbeafe";
-          statusColor = "#1e40af";
-        }
-
-        const rowBg = i % 2 === 0 ? "#ffffff" : "#f8fafc";
-        return `
-          <tr style="background-color:${rowBg};">
-            <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">${i + 1}</td>
-            <td style="border:1px solid #cbd5e1;padding:6px;font-weight:bold;text-align:center;">Tahun ${y.tahun}</td>
-            <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;font-weight:bold;color:#4338ca;">${y.total}</td>
-            <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;background-color:#d1fae5;color:#065f46;font-weight:bold;">${y.selesai}</td>
-            <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;background-color:#fef3c7;color:#92400e;font-weight:bold;">${y.diproses}</td>
-            <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;background-color:#ffe4e6;color:#9f1239;font-weight:bold;">${y.ditolak}</td>
-            <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;font-weight:bold;color:#059669;">${y.rate}%</td>
-            <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;">${formatDuration(y.avgHours)}</td>
-            <td style="border:1px solid #cbd5e1;padding:6px;text-align:center;background-color:${statusBg};color:${statusColor};font-weight:bold;">${statusEvaluasi}</td>
-          </tr>
-        `;
-      }).join("");
-    }
-
-    const fullHtml = `
-      <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
-      <head>
-        <meta charset="utf-8">
-        <!--[if gte mso 9]>
-        <xml>
-          <x:ExcelWorkbook>
-            <x:ExcelWorksheets>
-              <x:ExcelWorksheet>
-                <x:Name>${title}</x:Name>
-                <x:WorksheetOptions><x:DisplayGridlines/></x:WorksheetOptions>
-              </x:ExcelWorksheet>
-            </x:ExcelWorksheets>
-          </x:ExcelWorkbook>
-        </xml>
-        <![endif]-->
-        <style>
-          body { font-family: Calibri, 'Segoe UI', Arial, sans-serif; font-size: 11pt; color: #1e293b; }
-          table { border-collapse: collapse; width: 100%; margin-bottom: 24px; }
-        </style>
-      </head>
-      <body>
-        <div style="margin-bottom:16px;">
-          <h2 style="color:#1e1b4b;margin:0 0 4px 0;font-size:16pt;">SISTEM INFORMASI PENGADUAN FASILITAS KAMPUS (SILAPOR)</h2>
-          <h3 style="color:#4338ca;margin:0 0 4px 0;font-size:13pt;">${isBulanan ? `LAPORAN REKAPITULASI PENGADUAN BULANAN - TAHUN ${selectedYear}` : "LAPORAN REKAPITULASI PENGADUAN TAHUNAN"}</h3>
-          <p style="color:#64748b;margin:0;font-size:10pt;">Waktu Ekspor: ${tanggalCetak} | Dicetak Oleh: Administrator SiLapor</p>
-        </div>
-
-        <table>
-          <thead>${tableHeaderHtml}</thead>
-          <tbody>${tableRowsHtml}</tbody>
-          ${tableFooterHtml ? `<tfoot>${tableFooterHtml}</tfoot>` : ""}
-        </table>
-
-        <div style="margin-top:20px;">
-          <h4 style="color:#1e293b;margin:0 0 8px 0;font-size:12pt;background-color:#e2e8f0;padding:6px 10px;border-left:4px solid #4338ca;">RINGKASAN INDIKATOR KINERJA UTAMA (KPI)</h4>
-          <table style="width:auto;min-width:500px;">
-            <tr style="background-color:#f1f5f9;"><th style="border:1px solid #cbd5e1;padding:6px 12px;text-align:left;">Indikator</th><th style="border:1px solid #cbd5e1;padding:6px 12px;text-align:left;">Nilai</th><th style="border:1px solid #cbd5e1;padding:6px 12px;text-align:left;">Catatan</th></tr>
-            <tr><td style="border:1px solid #cbd5e1;padding:6px 12px;font-weight:bold;">Total Pengaduan Masuk</td><td style="border:1px solid #cbd5e1;padding:6px 12px;font-weight:bold;color:#4338ca;">${isBulanan ? totalRekapBulanan.total : summaryMetrics.totalSemua}</td><td style="border:1px solid #cbd5e1;padding:6px 12px;">Akumulasi pengaduan</td></tr>
-            <tr><td style="border:1px solid #cbd5e1;padding:6px 12px;font-weight:bold;">Pengaduan Selesai</td><td style="border:1px solid #cbd5e1;padding:6px 12px;font-weight:bold;color:#065f46;">${isBulanan ? totalRekapBulanan.selesai : laporanRaw.filter(l => l.status === "selesai").length}</td><td style="border:1px solid #cbd5e1;padding:6px 12px;">Tuntas dikerjakan teknisi</td></tr>
-            <tr><td style="border:1px solid #cbd5e1;padding:6px 12px;font-weight:bold;">Tingkat Penyelesaian (SLA)</td><td style="border:1px solid #cbd5e1;padding:6px 12px;font-weight:bold;color:#059669;">${isBulanan ? `${totalRekapBulanan.rate}%` : `${summaryMetrics.rateTahunIni}%`}</td><td style="border:1px solid #cbd5e1;padding:6px 12px;">Rasio penyelesaian</td></tr>
-            <tr><td style="border:1px solid #cbd5e1;padding:6px 12px;font-weight:bold;">Rata-rata Waktu Selesai</td><td style="border:1px solid #cbd5e1;padding:6px 12px;">${formatDuration(summaryMetrics.avgHours)}</td><td style="border:1px solid #cbd5e1;padding:6px 12px;">Waktu respons teknisi</td></tr>
-            <tr><td style="border:1px solid #cbd5e1;padding:6px 12px;font-weight:bold;">Laporan Dieskalasi</td><td style="border:1px solid #cbd5e1;padding:6px 12px;color:#dc2626;font-weight:bold;">${summaryMetrics.dieskalasi}</td><td style="border:1px solid #cbd5e1;padding:6px 12px;">Prioritas tinggi / risiko SLA</td></tr>
-            <tr><td style="border:1px solid #cbd5e1;padding:6px 12px;font-weight:bold;">Petugas Terbaik</td><td style="border:1px solid #cbd5e1;padding:6px 12px;font-weight:bold;color:#d97706;">${summaryMetrics.bestPetugas}</td><td style="border:1px solid #cbd5e1;padding:6px 12px;">${summaryMetrics.bestMetrik}</td></tr>
-            <tr><td style="border:1px solid #cbd5e1;padding:6px 12px;font-weight:bold;">Petugas Teraktif</td><td style="border:1px solid #cbd5e1;padding:6px 12px;">${summaryMetrics.topPetugas}</td><td style="border:1px solid #cbd5e1;padding:6px 12px;">Menyelesaikan ${summaryMetrics.topCount} laporan</td></tr>
-          </table>
-        </div>
-      </body>
-      </html>
-    `;
-
-    const blob = new Blob([fullHtml], { type: "application/vnd.ms-excel;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    const fileName = isBulanan ? `Laporan_Bulanan_SiLapor_${selectedYear}.xls` : `Laporan_Tahunan_SiLapor.xls`;
-    link.setAttribute("download", fileName);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    return {
+      namaFile: isBulanan ? `Laporan_Bulanan_SiLapor_${selectedYear}` : "Laporan_Tahunan_SiLapor",
+      judul: isBulanan ? `Laporan Rekapitulasi Pengaduan Bulanan Tahun ${selectedYear}` : "Laporan Rekapitulasi Pengaduan Tahunan",
+      periode: isBulanan ? `Periode: Januari - Desember ${selectedYear}` : "Periode: seluruh tahun",
+      tanggalCetak,
+      kolom: [
+        { header: "No", key: "no", lebar: 6, tipe: "angka" },
+        isBulanan
+          ? { header: "Bulan", key: "periode", lebar: 14, tipe: "teks" }
+          : { header: "Tahun", key: "periode", lebar: 10, tipe: "angka" },
+        ...kolomData,
+      ],
+      baris: isBulanan
+        ? rekapBulanan.map((b, i) => ({ no: i + 1, periode: b.nama, ...ringkas(b), durasi: durasi(b.avgHours, b.countDur > 0), status: statusBulan(b) }))
+        : rekapTahunan.map((y, i) => ({ no: i + 1, periode: y.tahun, ...ringkas(y), durasi: durasi(y.avgHours, y.countDur > 0), status: statusTahun(y) })),
+      total: isBulanan
+        ? { no: "", periode: "TOTAL", ...ringkas(totalRekapBulanan), durasi: durasi(totalRekapBulanan.avgHours, totalRekapBulanan.countDur > 0), status: "" }
+        : null,
+      ringkasan,
+      // Peringkat petugas selalu untuk tahun terpilih
+      peringkat: summaryMetrics.peringkatPetugas,
+      belumMemenuhi: summaryMetrics.belumMemenuhi,
+      keteranganPenilaian: [
+        `Periode penilaian: tahun ${selectedYear}. Petugas dinilai bila menyelesaikan minimal ${MIN_SELESAI} laporan; laporan ditolak tidak dihitung.`,
+        "Skor akhir = 40% ketepatan waktu + 30% kepuasan pelapor + 30% produktivitas (skala 0-100).",
+        "Ketepatan waktu: laporan selesai sebelum tenggat dibanding semua laporan bertenggat, termasuk laporan terbuka yang sudah lewat tenggat. Laporan tanpa tenggat tidak dihitung. Nilai dihaluskan agar data sedikit tidak langsung 0% atau 100%.",
+        "Kepuasan pelapor: rata-rata rating yang disesuaikan dengan jumlah rating, sehingga sedikit rating ditarik ke rata-rata seluruh petugas. Petugas tanpa rating mendapat nilai rata-rata.",
+        "Produktivitas: jumlah laporan selesai dibanding petugas dengan laporan selesai terbanyak.",
+        "Bila skor sama, diutamakan ketepatan waktu lebih tinggi, lalu laporan selesai lebih banyak.",
+      ],
+    };
   };
 
-  // 9. Ekspor CSV Handler (Default Titik-Koma ";" agar langsung terpisah kolom di Excel)
-  const handleExportCSV = (type, delimiter = ";") => {
-    const content = type === "bulanan" ? generateCsvBulanan(delimiter) : generateCsvTahunan(delimiter);
-    const blob = new Blob([content], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    const fileName = type === "bulanan"
-      ? `Laporan_Bulanan_SiLapor_${selectedYear}.csv`
-      : "Laporan_Tahunan_SiLapor.csv";
-    link.setAttribute("download", fileName);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+  const [sedangMengunduh, setSedangMengunduh] = useState(null);
+  const handleUnduh = async (format, type) => {
+    setSedangMengunduh(format);
+    try {
+      const { unduhExcel, unduhPdf } = await import("@/lib/exportLaporan");
+      await (format === "pdf" ? unduhPdf : unduhExcel)(buatDataUnduh(type));
+    } catch (error) {
+      console.error("Gagal membuat file laporan:", error);
+      toast.error("Gagal membuat file laporan. Silakan coba lagi.");
+    } finally {
+      setSedangMengunduh(null);
+    }
   };
 
   const handlePrint = () => {
@@ -803,24 +503,26 @@ export default function StatistikPage() {
             <span>Cetak</span>
           </button>
 
-          {/* Tombol Unduh CSV (Format Titik-Koma Excel) */}
+          {/* Tombol Unduh Excel (.xlsx) */}
           <button
-            onClick={() => handleExportCSV(rekapTab, ";")}
-            title="Unduh CSV Format Excel (Pemisah Titik-Koma agar langsung rapi berkolom)"
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs hover:shadow-indigo-500/25 transition-all active:scale-95 cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Export CSV ({rekapTab === "bulanan" ? `Bulanan ${selectedYear}` : "Tahunan"})</span>
-          </button>
-
-          {/* Tombol Unduh Dokumen Excel (.xls) */}
-          <button
-            onClick={() => handleExportExcel(rekapTab)}
-            title="Unduh File Spreadsheet Excel Resmi (.xls lengkap dengan warna & format rapi)"
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs hover:shadow-emerald-500/25 transition-all active:scale-95 cursor-pointer"
+            onClick={() => handleUnduh("excel", rekapTab)}
+            disabled={!!sedangMengunduh}
+            title="Unduh laporan Excel (.xlsx) yang sudah rapi"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold shadow-xs hover:shadow-emerald-500/25 transition-all active:scale-95 cursor-pointer"
           >
             <FileSpreadsheet className="w-3.5 h-3.5" />
-            <span>Excel (.xls)</span>
+            <span>{sedangMengunduh === "excel" ? "Menyiapkan..." : `Excel (${rekapTab === "bulanan" ? `Bulanan ${selectedYear}` : "Tahunan"})`}</span>
+          </button>
+
+          {/* Tombol Unduh PDF */}
+          <button
+            onClick={() => handleUnduh("pdf", rekapTab)}
+            disabled={!!sedangMengunduh}
+            title="Unduh laporan PDF siap cetak"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-semibold shadow-xs hover:shadow-rose-500/25 transition-all active:scale-95 cursor-pointer"
+          >
+            <FileText className="w-3.5 h-3.5" />
+            <span>{sedangMengunduh === "pdf" ? "Menyiapkan..." : "PDF"}</span>
           </button>
         </div>
       </div>
@@ -884,7 +586,7 @@ export default function StatistikPage() {
               {formatDuration(summaryMetrics.avgHours)}
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 font-medium">
-              Rata-rata respons teknisi
+              Rata-rata waktu selesai {selectedYear}
             </p>
           </CardContent>
         </Card>
@@ -923,7 +625,10 @@ export default function StatistikPage() {
             <div className="text-xl font-bold text-slate-800 dark:text-slate-100 truncate" title={summaryMetrics.bestPetugas}>
               {summaryMetrics.bestPetugas}
             </div>
-            <p className="text-xs text-amber-600/90 dark:text-amber-400/90 mt-1 font-medium truncate">
+            <p
+              className="text-xs text-amber-600/90 dark:text-amber-400/90 mt-1 font-medium truncate"
+              title="Skor = 40% ketepatan waktu + 30% kepuasan pelapor + 30% produktivitas. Rincian peringkat ada di file Excel/PDF."
+            >
               {summaryMetrics.bestMetrik}
             </p>
           </CardContent>
@@ -1128,24 +833,26 @@ export default function StatistikPage() {
                 </button>
               </div>
 
-              {/* Tombol Unduh CSV (Pemisah Titik Koma Excel) */}
+              {/* Tombol Unduh Excel (.xlsx) */}
               <button
-                onClick={() => handleExportCSV(rekapTab, ";")}
-                title="Unduh format CSV (Pemisah Titik Koma agar langsung rapi di Excel)"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" />
-                <span>Unduh CSV</span>
-              </button>
-
-              {/* Tombol Unduh Dokumen Excel (.xls Berwarna) */}
-              <button
-                onClick={() => handleExportExcel(rekapTab)}
-                title="Unduh format Excel Resmi (.xls dengan warna tabel dan border)"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+                onClick={() => handleUnduh("excel", rekapTab)}
+                disabled={!!sedangMengunduh}
+                title="Unduh laporan Excel (.xlsx) yang sudah rapi"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5" />
-                <span>Unduh Excel (.xls)</span>
+                <span>{sedangMengunduh === "excel" ? "Menyiapkan..." : "Unduh Excel"}</span>
+              </button>
+
+              {/* Tombol Unduh PDF */}
+              <button
+                onClick={() => handleUnduh("pdf", rekapTab)}
+                disabled={!!sedangMengunduh}
+                title="Unduh laporan PDF siap cetak"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-60 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>{sedangMengunduh === "pdf" ? "Menyiapkan..." : "Unduh PDF"}</span>
               </button>
             </div>
           </div>
@@ -1260,7 +967,7 @@ export default function StatistikPage() {
                       {totalRekapBulanan.rate}%
                     </td>
                     <td className="py-3.5 px-4 text-center font-mono text-slate-600 dark:text-slate-300">
-                      {formatDuration(summaryMetrics.avgHours)}
+                      {totalRekapBulanan.countDur > 0 ? formatDuration(totalRekapBulanan.avgHours) : "-"}
                     </td>
                     <td className="py-3.5 px-4 text-right">
                       <span className="text-indigo-600 dark:text-indigo-400 font-semibold">
