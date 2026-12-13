@@ -96,6 +96,11 @@ export function AdminDashboard({ user }) {
   ];
 
   const isDark = resolvedTheme === "dark";
+  const roleStats = [
+    { role: "mahasiswa", name: "Mahasiswa", value: data.by_pelapor_role?.mahasiswa || 0 },
+    { role: "dosen", name: "Dosen", value: data.by_pelapor_role?.dosen || 0 },
+    { role: "staff", name: "Staff", value: data.by_pelapor_role?.staff || 0 },
+  ];
 
   return (
     <div className="space-y-6 max-w-[1200px] mx-auto pb-10">
@@ -311,6 +316,42 @@ export function AdminDashboard({ user }) {
             ) : (
               <p className="text-slate-500 dark:text-slate-400 font-medium text-center mt-20">Belum ada data kategori.</p>
             )}
+          </div>
+
+          {/* Distribusi per Peran Pelapor (Clickable Bar) */}
+          <div className="flex items-center justify-between mb-3 mt-6">
+            <h3 className="text-lg font-bold text-slate-800 dark:text-slate-200 drop-shadow-sm">
+              Laporan per Peran Pelapor
+            </h3>
+            <span className="text-xs text-muted-foreground">Klik batang untuk memfilter</span>
+          </div>
+          <div className="bg-white/50 dark:bg-slate-900/60 backdrop-blur-xl border border-white/80 dark:border-slate-700/50 shadow-[0_8px_30px_rgba(0,0,0,0.04)] rounded-3xl p-5 h-[220px]">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart layout="vertical" data={roleStats} margin={{ top: 10, right: 30, left: 10, bottom: 10 }} barSize={20}>
+                <XAxis type="number" hide allowDecimals={false} />
+                <YAxis
+                  dataKey="name"
+                  type="category"
+                  axisLine={false}
+                  tickLine={false}
+                  tick={{ fill: isDark ? "#94a3b8" : "#475569", fontWeight: 600, fontSize: 12 }}
+                  width={100}
+                />
+                <Tooltip
+                  cursor={{ fill: isDark ? "rgba(255,255,255,0.1)" : "rgba(255,255,255,0.4)" }}
+                  contentStyle={{ backgroundColor: isDark ? "rgba(15, 23, 42, 0.9)" : "rgba(255, 255, 255, 0.9)", borderColor: isDark ? "rgba(255,255,255,0.1)" : "rgba(255,255,255,0.5)", color: isDark ? "#f1f5f9" : "#0f172a", borderRadius: "12px", fontWeight: "bold" }}
+                  itemStyle={{ color: isDark ? "#818cf8" : "#4f46e5", fontWeight: "bold" }}
+                />
+                <Bar
+                  dataKey="value"
+                  name="Laporan"
+                  radius={[0, 8, 8, 0]}
+                  fill={isDark ? "#6366f1" : "#4f46e5"}
+                  className="cursor-pointer"
+                  onClick={(entry) => entry?.role && router.push(`/laporan?role_pelapor=${entry.role}`)}
+                />
+              </BarChart>
+            </ResponsiveContainer>
           </div>
         </div>
       </div>
