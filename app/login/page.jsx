@@ -7,6 +7,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
 import { toast } from "sonner";
 import { loginUser, googleLogin } from "@/services/authService";
+import swalAlert from "@/lib/swal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -44,6 +45,7 @@ export default function LoginPage() {
     }
 
     if (tokenResponse && tokenResponse.access_token) {
+      let email = "";
       try {
         const userInfoRes = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
           headers: { Authorization: `Bearer ${tokenResponse.access_token}` },
@@ -56,10 +58,10 @@ export default function LoginPage() {
           return;
         }
 
+        email = googleProfile.email;
         const res = await googleLogin({
           token: tokenResponse.access_token,
-          email: googleProfile.email,
-          nama: googleProfile.name || googleProfile.email.split("@")[0],
+          email,
         });
 
         if (res?.data?.token && res?.data?.user) {
@@ -72,6 +74,24 @@ export default function LoginPage() {
           setIsGoogleLoading(false);
         }
       } catch (err) {
+        if (err.response?.status === 403) {
+          setIsGoogleLoading(false);
+          const { isConfirmed, dismiss } = await swalAlert.fire({
+            icon: "warning",
+            title: "Email belum terdaftar",
+            text: `${email} belum terdaftar di SiLapor. Gunakan email yang sudah terdaftar atau buat akun terlebih dahulu.`,
+            showCancelButton: true,
+            confirmButtonText: "Buat Akun",
+            cancelButtonText: "Pakai Email Lain",
+          });
+          if (isConfirmed) {
+            router.push("/register");
+          } else if (dismiss === "cancel") {
+            setIsGoogleLoading(true);
+            tokenClientRef.current?.requestAccessToken({ prompt: "select_account" });
+          }
+          return;
+        }
         console.error("Error proses login Google:", err);
         if (err.response?.status === 404) {
           toast.error("Server Backend belum di-restart! Silakan restart server Go (go run main.go) agar endpoint baru terbaca.", {
@@ -86,7 +106,7 @@ export default function LoginPage() {
     } else {
       setIsGoogleLoading(false);
     }
-  }, []);
+  }, [router]);
 
   const initGoogleClient = useCallback(() => {
     const clientId = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID;
